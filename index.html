@@ -171,6 +171,7 @@ main{ flex:1; padding-block:14px 90px; display:flex; flex-direction:column; gap:
 .xpmake{ margin-top:14px; } .xpmake .lab{ font-size:11px; letter-spacing:.06em; color:var(--faint); margin-bottom:6px; }
 .xpin{ width:100%; background:var(--surface2); border:none; border-radius:12px; padding:10px 14px; min-height:44px; color:var(--fg); font-size:16px; }
 .wkmode{ margin-bottom:2px; } .wkex{ border-top:1px solid var(--line); padding-top:8px; margin-top:4px; display:flex; flex-direction:column; gap:2px; }
+.nextsg{ border-top:1px dashed var(--line); padding-top:8px; display:flex; flex-direction:column; gap:6px; }
 .histlink{ align-self:flex-start; background:transparent; border:0; padding:4px 0; color:var(--accent); font:inherit; font-size:13px; font-weight:700; }
 .exhstats{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:8px 0; } .exhstats .sv{ font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .exhstats .stat{ min-width:0; padding:10px; }
 .exhrow .exhead{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
@@ -680,6 +681,8 @@ function findTodayIdx(){
 }
 function roundTo5(n){ return Math.round(n/5)*5; }
 function targetWeight(item){
+  const w0 = WORKOUTS[curIdx], a = (typeof adjFor === 'function' && w0) ? adjFor(item, w0.date) : null;
+  if (a && a.kind === 'plan' && a.w) return roundTo5(a.w * recScale()); // accepted next-time suggestion
   if (item.lift && item.pct != null && maxes[item.lift] != null){
     return roundTo5(maxes[item.lift] * item.pct * recScale());
   }
@@ -772,6 +775,7 @@ async function init(){
   watchDayEdit();
   watchReady();
   watchSkips();
+  watchAdjust();
   setTimeout(maybeWeeklyPopup, 2500);
   watchDeload();
   watchExNotes();
@@ -1078,7 +1082,9 @@ function renderDay(){
       const prior0 = priorPerf[item.ex] || null;
       const prior = (prior0 && item.ramp && prior0.length < item.ramp.length) ? null : prior0;
       const planDriven = !!(item.lift && (item.tw != null || item.pct != null));
-      const sug = (!planDriven && prior) ? suggestNext(item, prior, priorPerf2[item.ex]) : null;
+      const aAcc = adjFor(item, WORKOUTS[curIdx].date);
+      const sug = (aAcc && aAcc.kind === 'acc') ? { w:aAcc.w, reps:aAcc.reps, note:'Accepted: ' + aAcc.note } : ((!planDriven && prior) ? suggestNext(item, prior, priorPerf2[item.ex]) : null);
+      if (aAcc && aAcc.kind === 'plan') chips.push(`<span class="chip rec">adjusted</span>`);
       if (sug) chips.push(`<span class="chip rec">try ${sug.w} lb${sug.reps ? ' &times; ' + sug.reps : ''}</span>`);
       const rows = [];
       for (let i=0;i<item.sets;i++){
@@ -1160,6 +1166,7 @@ function renderDay(){
         ${body}
         ${(() => { const pr = priorPerf[item.ex]; const sg = (!(item.lift && (item.tw != null || item.pct != null)) && pr) ? suggestNext(item, pr, priorPerf2[item.ex]) : null; return sg ? `<div class="notes">${esc(sg.note)}</div>` : ''; })()}
         ${item.notes ? `<div class="notes">${esc(item.notes)}</div>` : ''}
+        ${nextSuggestHtml(item)}
         ${exNoteHtml(item.ex)}
         ${!isWarm(item.ex) && (item.sets != null || isCardioName(item.ex)) ? `<button class="histlink" data-exhist="${esc(item.ex)}">History &rsaquo;</button>` : ''}
         ${editControls}
@@ -3119,6 +3126,101 @@ function plannedOn(ds){
   const items = (w.planHide ? w.items.filter(it => it.plan) : w.items).filter(it => !isWarm(it.ex) && !/mobility|\brest\b/i.test(it.ex)); // rest days are not workouts to nag about
   return items.length ? w : null;
 }
+/* ===== next-time suggestions: one per exercise once its sets are done, accept or keep the plan ===== */
+let adjMap = {}; // slug(exercise) -> { ex, kind:'plan'|'acc', w, reps, forDate, fromDate, status, note }
+function watchAdjust(){
+  if (!db) return;
+  try{ db.collection('adjust').limit(500).onSnapshot(snap => { adjMap = {}; snap.docs.forEach(d => { adjMap[d.id] = d.data(); }); if (view === 'today') renderDay(); }, err => console.warn('adjust sub error', err)); }catch(e){ console.warn(e); }
+}
+function adjFor(item, date){
+  const a = adjMap[slug(item.ex)];
+  if (!a || a.status !== 'accepted' || !date || date <= a.fromDate) return null;
+  if (a.forDate && a.forDate !== date) return null;
+  return a;
+}
+function nextOccurrence(item){
+  for (let j = curIdx + 1; j < WORKOUTS.length; j++){
+    const it = WORKOUTS[j].items.find(x => x.ex === item.ex);
+    if (it) return { w: WORKOUTS[j], it };
+  }
+  return null;
+}
+function nextSuggest(item){
+  if (item.hidden || item.sets == null || isWarm(item.ex)) return null;
+  const log = logDoc[item.k]; if (!log || !log.sets) return null;
+  const done = log.sets.filter(s => s && s.done && Number(s.r) > 0);
+  if (!done.length || done.length < item.sets) return null; // wait until every set is checked
+  const nx = nextOccurrence(item), forDate = nx ? nx.w.date : null;
+  const when = nx ? `${nx.w.day} ${fmtDate(forDate)}` : 'next time';
+  const rpes = done.map(s => Number(s.rpe)).filter(x => x > 0);
+  const plan = !!(item.lift && (item.pct != null || item.tw != null));
+  if (plan){
+    if (!nx) return null;
+    const thisTw = targetWeight(item), tgtReps = parseInt(item.reps), tgtRpe = parseFloat(item.rpe);
+    const nextTw = (nx.it.pct != null && maxes[item.lift] != null) ? roundTo5(maxes[item.lift] * nx.it.pct) : nx.it.tw;
+    if (nextTw == null || thisTw == null) return null;
+    const lab = `${nx.it.raw || ''} @ `;
+    const missed = done.map((s, i) => ({ n:i + 1, r:Number(s.r), fail:s.t === 'fail' })).filter(x => x.fail || (!isNaN(tgtReps) && x.r < tgtReps));
+    const nextDeload = nx.w.phase === 'Deload';
+    if (missed.length){
+      const w = Math.min(nextTw, thisTw);
+      if (w >= nextTw) return { kind:'none', when, text:`Set ${missed.map(x => x.n).join(', ')} came up short, and the plan already eases off next time (${lab}${nextTw}).` };
+      return { kind:'plan', when, forDate, w, text:`Set ${missed.map(x => x.n).join(', ')} came up short. Repeat ${w} next time instead of the planned ${nextTw}.` };
+    }
+    if (!isNaN(tgtRpe) && !rpes.length) return { need:'rpe', when };
+    if (isNaN(tgtRpe) || !rpes.length) return { kind:'none', when, text:`Every rep hit. Next: ${lab}${nextTw} as written.` };
+    const worst = Math.max(...rpes);
+    if (worst >= tgtRpe + 1){
+      const w = nextTw > thisTw ? thisTw : nextTw - 5;
+      return { kind:'plan', when, forDate, w, text:`Hardest set was RPE ${worst} against a target of ${tgtRpe}. Hold ${w} instead of the planned ${nextTw}.` };
+    }
+    if (worst <= tgtRpe - 1 && !nextDeload){
+      const w = nextTw + (item.lift === 'bench' ? 5 : 10);
+      return { kind:'plan', when, forDate, w, text:`Every set moved easy (hardest RPE ${worst}, target ${tgtRpe}). Try ${w} instead of the planned ${nextTw}.` };
+    }
+    return { kind:'none', when, text:`Right on plan. Next: ${lab}${nextTw} as written.` };
+  }
+  const sg = suggestNext(item, done, priorPerf[item.ex]);
+  if (sg && sg.kind === 'ok' && /Log RPE/.test(sg.note || '') && !rpes.length) return { need:'rpe', when };
+  if (!sg || sg.kind === 'ok' || sg.w == null) return { kind:'none', when, text: trendTip(done, priorPerf[item.ex] || [], item) };
+  return { kind:'acc', when, forDate, w: sg.w, reps: sg.reps || null, text: sg.note };
+}
+function nextSuggestHtml(item){
+  const sg = nextSuggest(item); if (!sg) return '';
+  const date = WORKOUTS[curIdx].date, a = adjMap[slug(item.ex)];
+  const head = `<div class="jlabel">Next time · ${esc(sg.when)}</div>`;
+  if (sg.need === 'rpe') return `<div class="nextsg">${head}<div class="notes" style="color:var(--fg);">How hard was the hardest set? I need that to suggest the next weight.</div><div class="rbtns">${[6,7,8,9,10].map(n => `<button class="mpick" data-sgrpe="${item.k}|${n}">${n}</button>`).join('')}</div></div>`;
+  if (sg.kind === 'none') return `<div class="nextsg">${head}<div class="notes">${esc(sg.text)}</div></div>`;
+  const target = `${sg.w} lb${sg.reps ? ' × ' + sg.reps : ''}`;
+  if (a && a.fromDate === date){
+    const st = a.status === 'accepted' ? `Accepted: ${a.w} lb${a.reps ? ' × ' + a.reps : ''} next time.` : 'Keeping the plan as written.';
+    return `<div class="nextsg">${head}<div class="notes" style="color:var(--fg);">${esc(st)}</div><div class="rbtns"><button class="ghostbtn" data-sgundo="${item.k}">Undo</button></div></div>`;
+  }
+  return `<div class="nextsg">${head}<div class="notes" style="color:var(--fg);">${esc(sg.text)}</div><div class="rbtns"><button class="savebtn" data-sgok="${item.k}" style="flex:none;min-height:0;padding:8px 14px;">Accept ${esc(target)}</button><button class="ghostbtn" data-sgno="${item.k}">Keep plan</button></div></div>`;
+}
+async function saveAdjust(item, status){
+  const sg = nextSuggest(item); if (!sg || sg.kind === 'none' || sg.need) return;
+  const doc = { ex:item.ex, kind:sg.kind, w:sg.w, reps:sg.reps || null, forDate:sg.forDate || null, fromDate:WORKOUTS[curIdx].date, status, note:sg.text, at:new Date().toISOString() };
+  adjMap[slug(item.ex)] = doc; renderDay();
+  try{ await db.doc('adjust/' + slug(item.ex)).set(doc); }catch(e){ console.warn('adjust save failed', e); }
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-sgok],[data-sgno],[data-sgundo],[data-sgrpe]'); if (!b || offline || !db) return;
+  const d = b.dataset;
+  if (d.sgrpe){
+    const [k, n] = d.sgrpe.split('|'); const log = logDoc[k]; if (!log || !log.sets) return;
+    const idx = log.sets.map((s, i) => s && s.done && Number(s.r) > 0 ? i : -1).filter(i => i >= 0).pop();
+    if (idx == null || idx < 0) return;
+    log.sets[idx] = Object.assign({}, log.sets[idx], { rpe:Number(n) }); log.updatedAt = new Date().toISOString();
+    renderDay();
+    try{ await db.collection('logs').doc(WORKOUTS[curIdx].date + '__' + k).set(log); }catch(err){ console.warn(err); }
+    return;
+  }
+  const k = d.sgok || d.sgno || d.sgundo, item = findItem(k); if (!item) return;
+  if (d.sgundo){ delete adjMap[slug(item.ex)]; renderDay(); try{ await db.doc('adjust/' + slug(item.ex)).delete(); }catch(err){ console.warn(err); } return; }
+  saveAdjust(item, d.sgok ? 'accepted' : 'declined');
+});
+
 function nextDeloadStart(from){
   const starts = [];
   const firstOf = {};
@@ -5117,7 +5219,7 @@ async function saveBuilder(){
 }
 
 /* ================= PLAN: SETTINGS ================= */
-const BACKUP_COLLS = ['logs','dayEdits','state','readiness','sessions','bodyweight','functional','flares','skips','sticking','maxhist','planRuns','exnotes','templates','customPlans','exlib'];
+const BACKUP_COLLS = ['logs','adjust','dayEdits','state','readiness','sessions','bodyweight','functional','flares','skips','sticking','maxhist','planRuns','exnotes','templates','customPlans','exlib'];
 async function exportBackup(){
   const msg = document.getElementById('bkMsg');
   if (!db || offline){ msg.textContent = 'Not connected.'; return; }
@@ -5263,7 +5365,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v43</div>
+      <div class="notes" style="opacity:.6;">App version v44</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
