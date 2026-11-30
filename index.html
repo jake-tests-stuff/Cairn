@@ -2816,14 +2816,14 @@ function performanceReview(r){
     } else firsts++;
     if (cmp != null){ if (cmp >= 0.02) up++; else if (cmp <= -0.05) down++; else same++; }
     const planDriven = !!(it.lift && (it.tw != null || it.pct != null));
-    const tgtReps = Number(it.reps), tgtRpe = parseFloat(it.rpe);
+    const tgtReps = Number(it.reps), tgtRpe = parseFloat(it.rpe), band = rpeBand(it.rpe);
     let tip = '', kind = 'ok';
     if (planDriven){
       const miss = done.filter(s => !isNaN(tgtReps) && Number(s.r) < tgtReps).length;
       const rp = done.map(s => Number(s.rpe)).filter(x => x > 0), avg = rp.length ? rp.reduce((a, b) => a + b, 0) / rp.length : null;
       if (miss || done.length < it.sets){ tip = 'Some reps or sets fell short of the plan. Keep the planned weight next time.'; kind = 'hold'; }
-      else if (avg != null && !isNaN(tgtRpe) && avg <= tgtRpe - 0.5){ tip = 'Hit every rep and it moved easier than planned. Good sign for the next block.'; kind = 'up'; }
-      else if (avg != null && !isNaN(tgtRpe) && avg >= tgtRpe + 1){ tip = 'Hit the reps but it ran harder than planned. Hold the weight.'; kind = 'hold'; }
+      else if (avg != null && band && band.under(avg)){ tip = 'Hit every rep and it moved easier than planned. Good sign for the next block.'; kind = 'up'; }
+      else if (avg != null && band && band.over(avg)){ tip = 'Hit the reps but it ran harder than planned. Hold the weight.'; kind = 'hold'; }
       else tip = 'Right on plan. Take the planned weight next time.';
     } else {
       const sg = suggestNext(it, done, priorPerf[it.ex]);
@@ -3156,7 +3156,7 @@ function nextSuggest(item){
   const plan = !!(item.lift && (item.pct != null || item.tw != null));
   if (plan){
     if (!nx) return null;
-    const thisTw = targetWeight(item), tgtReps = parseInt(item.reps), tgtRpe = parseFloat(item.rpe);
+    const thisTw = targetWeight(item), tgtReps = parseInt(item.reps), band = rpeBand(item.rpe);
     const nextTw = (nx.it.pct != null && maxes[item.lift] != null) ? roundTo5(maxes[item.lift] * nx.it.pct) : nx.it.tw;
     if (nextTw == null || thisTw == null) return null;
     const lab = `${nx.it.raw || ''} @ `;
@@ -3167,16 +3167,16 @@ function nextSuggest(item){
       if (w >= nextTw) return { kind:'none', when, text:`Set ${missed.map(x => x.n).join(', ')} came up short, and the plan already eases off next time (${lab}${nextTw}).` };
       return { kind:'plan', when, forDate, w, text:`Set ${missed.map(x => x.n).join(', ')} came up short. Repeat ${w} next time instead of the planned ${nextTw}.` };
     }
-    if (!isNaN(tgtRpe) && !rpes.length) return { need:'rpe', when };
-    if (isNaN(tgtRpe) || !rpes.length) return { kind:'none', when, text:`Every rep hit. Next: ${lab}${nextTw} as written.` };
+    if (band && !rpes.length) return { need:'rpe', when };
+    if (!band || !rpes.length) return { kind:'none', when, text:`Every rep hit. Next: ${lab}${nextTw} as written.` };
     const worst = Math.max(...rpes);
-    if (worst >= tgtRpe + 1){
+    if (band.over(worst)){
       const w = nextTw > thisTw ? thisTw : nextTw - 5;
-      return { kind:'plan', when, forDate, w, text:`Hardest set was RPE ${worst} against a target of ${tgtRpe}. Hold ${w} instead of the planned ${nextTw}.` };
+      return { kind:'plan', when, forDate, w, text:`Hardest set was RPE ${worst}, above the ${band.label} target. ${nextTw > thisTw ? 'Hold' : 'Drop to'} ${w} instead of the planned ${nextTw}.` };
     }
-    if (worst <= tgtRpe - 1 && !nextDeload){
+    if (band.under(worst) && !nextDeload){
       const w = nextTw + (item.lift === 'bench' ? 5 : 10);
-      return { kind:'plan', when, forDate, w, text:`Every set moved easy (hardest RPE ${worst}, target ${tgtRpe}). Try ${w} instead of the planned ${nextTw}.` };
+      return { kind:'plan', when, forDate, w, text:`Every set moved easy (hardest RPE ${worst}, under the ${band.label} target). Try ${w} instead of the planned ${nextTw}.` };
     }
     return { kind:'none', when, text:`Right on plan. Next: ${lab}${nextTw} as written.` };
   }
@@ -4291,6 +4291,14 @@ function parseRepRange(reps){
   const lo = Number(m[1]), hi = m[2] ? Number(m[2]) : lo;
   return hi >= lo ? { lo, hi } : null;
 }
+/* an RPE target can be one number ("8") or a range ("5-6"). With a range, anything above the top
+   is too hard and anything below the bottom is too easy. A single number gets a one-point cushion. */
+function rpeBand(r){
+  const m = String(r == null ? '' : r).match(/(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?/); if (!m) return null;
+  const lo = parseFloat(m[1]), hi = parseFloat(m[2] || m[1]), ranged = hi > lo;
+  return { lo, hi, ranged, label: ranged ? lo + '-' + hi : String(lo),
+    over: x => ranged ? x > hi : x >= hi + 1, under: x => ranged ? x < lo : x <= lo - 1 };
+}
 function parseRpeTop(r){
   const m = String(r == null ? '' : r).match(/(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?/);
   return m ? parseFloat(m[2] || m[1]) : null;
@@ -4349,7 +4357,7 @@ function progressionSuggestions(){
     const done = log.sets.filter(s => s && s.done && Number(s.r) > 0);
     if (!done.length) return;
     const lift = it.lift, name = LIFT_LABEL[lift] || it.ex;
-    const tgtReps = Number(it.reps), tgtRpe = parseFloat(it.rpe), tw = Number(it.tw) || 0;
+    const tgtReps = Number(it.reps), tgtRpe = parseFloat(it.rpe), band = rpeBand(it.rpe), tw = Number(it.tw) || 0;
     // per-set read: every set counts, not just the average
     const rows = done.map((st, i) => ({ n:i+1, w:Number(st.w) || 0, r:Number(st.r), rpe: isFinite(Number(st.rpe)) && Number(st.rpe) > 0 ? Number(st.rpe) : null, fail: st.t === 'fail' }));
     const rpes = rows.map(x => x.rpe).filter(x => x != null);
@@ -4376,16 +4384,16 @@ function progressionSuggestions(){
       const inDeload = w.phase === 'Deload' || deloadOn(w.date);
       if (light.length){
         s = { kind:'ok', text:`${name}: ${light.length === rows.length ? 'every set' : 'set ' + light.map(x => x.n).join(', ')} was under the planned ${tw} lb, so this doesn't count as a clean read. Aim for ${tw} lb next time and the max stays where it is.` };
-      } else if (dw >= 1 || (drift >= 1.5 && last.rpe > tgtRpe)){
-        const hard = rows.filter(x => x.rpe != null && x.rpe - tgtRpe >= 1).map(x => x.n);
-        s = { kind:'down', text:`${name}: ${drift >= 1.5 ? `RPE climbed from ${first.rpe} to ${last.rpe} across the sets, against a target of ${tgtRpe}. ` : `set ${hard.join(', ')} ran hot against a target of ${tgtRpe}. `}Hold your max, and think about taking a set or 5% off next session.` };
-      } else if (dw <= -0.5 && cur && !inDeload && !heavy.length){
+      } else if (band.over(worst) || (drift >= 1.5 && last.rpe > band.hi)){
+        const hard = rows.filter(x => x.rpe != null && band.over(x.rpe)).map(x => x.n);
+        s = { kind:'down', text:`${name}: ${drift >= 1.5 ? `RPE climbed from ${first.rpe} to ${last.rpe} across the sets, against a target of ${band.label}. ` : `set ${hard.join(', ')} ran hot against a target of ${band.label}. `}Hold your max, and think about taking a set or 5% off next session.` };
+      } else if (band.under(worst) && cur && !inDeload && !heavy.length){
         // every set came in easier than planned, so the weakest set still clears the bar
         const inc = dw <= -1.5 ? (lift==='bench' ? 5 : 10) : 5;
         const nm = Math.min(cur + inc, Math.floor(cur * 1.03 / 5) * 5);
-        if (nm > cur) s = { kind:'up', lift, newMax:nm, text:`${name}: every set came in easier than the RPE ${tgtRpe} target (hardest was ${worst}). You could nudge your ${name.toLowerCase()} max from ${cur} to ${nm}.` };
+        if (nm > cur) s = { kind:'up', lift, newMax:nm, text:`${name}: every set came in easier than the RPE ${band.label} target (hardest was ${worst}). You could nudge your ${name.toLowerCase()} max from ${cur} to ${nm}.` };
       }
-      if (!s) s = { kind:'ok', text:`${name}: RPE ${avg.toFixed(1)} on average against a target of ${tgtRpe}${worst - (avg) >= 0.75 ? `, with the hardest set at ${worst}` : ''}. ${avg - tgtRpe <= -0.5 ? 'Some sets were easier but not all, so ' : ''}Take the planned weight next session. The max stays where it is.` };
+      if (!s) s = { kind:'ok', text:`${name}: RPE ${avg.toFixed(1)} on average against a target of ${band.label}${worst - (avg) >= 0.75 ? `, with the hardest set at ${worst}` : ''}. ${avg < band.lo ? 'Some sets were easier but not all, so ' : ''}Take the planned weight next session. The max stays where it is.` };
     }
     s.detail = detail;
     s.lift = lift; s.date = w.date; out.push(s);
@@ -5365,7 +5373,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v44</div>
+      <div class="notes" style="opacity:.6;">App version v45</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
