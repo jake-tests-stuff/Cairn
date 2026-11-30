@@ -1108,7 +1108,7 @@ function renderDay(){
             <div class="target">${esc(targetTxt)}${isPrefilled?'<span class="lastflag">'+(sug?'suggested':'last time')+'</span>':''}</div>
             <input type="number" inputmode="decimal" placeholder="${setTw!=null?setTw:'lb'}" value="${wVal ?? ''}" data-field="w" aria-label="weight">
             <input type="number" inputmode="numeric" placeholder="${setReps||'reps'}" value="${rVal ?? ''}" data-field="r" aria-label="reps">
-            <input type="number" inputmode="numeric" placeholder="rpe" value="${rpeVal ?? ''}" data-field="rpe" aria-label="rpe">
+            <input type="number" inputmode="decimal" step="0.5" placeholder="rpe" value="${rpeVal ?? ''}" data-field="rpe" aria-label="rpe">
             <button class="donebtn ${s.done?'on':''}" data-field="done">${s.done?'&#10003;':''}</button>
           </div>`);
       }
@@ -5373,7 +5373,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v45</div>
+      <div class="notes" style="opacity:.6;">App version v46</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
