@@ -172,6 +172,8 @@ main{ flex:1; padding-block:14px 90px; display:flex; flex-direction:column; gap:
 .xpin{ width:100%; background:var(--surface2); border:none; border-radius:12px; padding:10px 14px; min-height:44px; color:var(--fg); font-size:16px; }
 .wkmode{ margin-bottom:2px; } .wkex{ border-top:1px solid var(--line); padding-top:8px; margin-top:4px; display:flex; flex-direction:column; gap:2px; }
 .nextsg{ border-top:1px dashed var(--line); padding-top:8px; display:flex; flex-direction:column; gap:6px; }
+.chipbtn{ font:inherit; font-size:11.5px; cursor:pointer; color:var(--accent) !important; }
+.cardlinks{ display:flex; gap:16px; flex-wrap:wrap; } .cardlinks:empty{ display:none; }
 .histlink{ align-self:flex-start; background:transparent; border:0; padding:4px 0; color:var(--accent); font:inherit; font-size:13px; font-weight:700; }
 .exhstats{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:8px 0; } .exhstats .sv{ font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .exhstats .stat{ min-width:0; padding:10px; }
 .exhrow .exhead{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
@@ -1071,7 +1073,8 @@ function renderDay(){
     if (item.rec) chips.push(`<span class="chip rec">rec ${item.rec.from}&rarr;${item.rec.to} sets</span>`);
     if (tw != null && recScale()<1 && item.pct!=null) chips.push(`<span class="chip rec">&minus;10%</span>`);
     if (item.rpe) chips.push(`<span class="chip">RPE ${esc(item.rpe)}</span>`);
-    if (item.rest && item.rest !== '-') chips.push(`<span class="chip">rest ${esc(item.rest)}</span>`);
+    if (item.sets != null && !isWarm(item.ex)){ const rr = restFor(item); chips.push(`<button class="chip chipbtn" data-restx="${item.k}" aria-label="Change rest">${rr && rr !== '-' ? 'rest ' + esc(rr) : '+ rest'}</button>`); }
+    else if (item.rest && item.rest !== '-') chips.push(`<span class="chip">rest ${esc(item.rest)}</span>`);
     const muscles = musclesFor(item);
     const muscleChips = muscles.map(m => `<span class="mchip">${m}</span>`).join('');
     const miniFig = miniMuscles(item);
@@ -1168,7 +1171,7 @@ function renderDay(){
         ${item.notes ? `<div class="notes">${esc(item.notes)}</div>` : ''}
         ${nextSuggestHtml(item)}
         ${exNoteHtml(item.ex)}
-        ${!isWarm(item.ex) && (item.sets != null || isCardioName(item.ex)) ? `<button class="histlink" data-exhist="${esc(item.ex)}">History &rsaquo;</button>` : ''}
+        <div class="cardlinks">${!isWarm(item.ex) && (item.sets != null || isCardioName(item.ex)) ? `<button class="histlink" data-exhist="${esc(item.ex)}">History &rsaquo;</button>` : ''}${(() => { const s = !editMode && !item.hidden && ssInfo(item.k); return s && s.canLink ? `<button class="histlink" data-link="${item.k}">${s.linked ? 'Unlink superset' : 'Superset with next'}</button>` : ''; })()}</div>
         ${editControls}
       </div>`;
   });
@@ -1317,6 +1320,12 @@ function wireAddForm(){
   }
 }
 
+document.addEventListener('click', async e => { // superset toggle on the card (outside Edit mode)
+  const b = e.target.closest && e.target.closest('.cardlinks [data-link]'); if (!b) return;
+  e.preventDefault(); const k = b.dataset.link, set = new Set(dayEdit.links || []);
+  set.has(k) ? set.delete(k) : set.add(k); dayEdit.links = Array.from(set);
+  renderDay(); try{ await saveDayEdit(); }catch(err){ console.warn(err); }
+});
 function wireEditControls(){
   document.querySelectorAll('[data-link]').forEach(btn => {
     btn.onclick = async () => {
@@ -3261,6 +3270,24 @@ async function pushSmartSync(){
 
 /* ================= REST TIMER ================= */
 let restT = null, restInt = null;
+/* rest per exercise: your own setting wins over the plan's, and sticks to that exercise every time */
+function restFor(item){ const m = settings.restByEx || {}; return m[item.ex] || item.rest; }
+function openRestPicker(key){
+  const it = findItem(key); if (!it) return;
+  const mine = (settings.restByEx || {})[it.ex];
+  const opts = [['30 sec',30],['45 sec',45],['60 sec',60],['90 sec',90],['2 min',120],['2-3 min',150],['3 min',180],['3-5 min',240],['5 min',300]];
+  openSheet(`<div class="plhead"><div><div class="brand">REST</div><h2 style="font-size:22px;">${esc(it.ex)}</h2></div><button class="ghostbtn" id="rpX" style="flex:none;">Close</button></div>
+    <div class="notes">Pick the rest after each set. It sticks to this exercise every time it shows up.${it.rest && it.rest !== '-' ? ' The plan says ' + esc(it.rest) + '.' : ''}</div>
+    <div class="xpmus" style="flex-wrap:wrap;">${opts.map(([l]) => `<button class="mpick ${restFor(it) === l ? 'on' : ''}" data-rp="${l}">${l}</button>`).join('')}</div>
+    <div class="addbtnrow"><input type="number" inputmode="numeric" id="rpSec" class="xpin" placeholder="Custom (seconds)" style="flex:1;"><button class="savebtn" id="rpSave" style="flex:none;">Set</button></div>
+    ${mine ? `<button class="ghostbtn" id="rpReset">Use the plan's rest${it.rest && it.rest !== '-' ? ' (' + esc(it.rest) + ')' : ''}</button>` : ''}`);
+  const done = (v) => { settings.restByEx = Object.assign({}, settings.restByEx || {}); if (v) settings.restByEx[it.ex] = v; else delete settings.restByEx[it.ex]; saveSettings(); closeSheet(); renderDay(); };
+  document.getElementById('rpX').onclick = closeSheet;
+  document.querySelectorAll('[data-rp]').forEach(b => b.onclick = () => done(b.dataset.rp));
+  document.getElementById('rpSave').onclick = () => { const n = Math.round(Number(document.getElementById('rpSec').value)); if (n > 0) done(n % 60 === 0 && n >= 120 ? (n / 60) + ' min' : n + ' sec'); };
+  const r = document.getElementById('rpReset'); if (r) r.onclick = () => done(null);
+}
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-restx]'); if (b){ e.preventDefault(); e.stopPropagation(); openRestPicker(b.dataset.restx); } });
 function parseRestSec(s){
   if (!s || s==='-') return null;
   const m = String(s).match(/(\d+)(?:\s*-\s*(\d+))?\s*(sec|min)/i);
@@ -3278,7 +3305,7 @@ function startRest(key, idx){
   const it = findItem(key);
   if (!it || isWarm(it.ex)) return;
   const ss = ssInfo(key), hop = !!(ss && ss.inGroup && !ss.last);
-  const sec = hop ? 15 : parseRestSec(it.rest);
+  const sec = hop ? 15 : parseRestSec(restFor(it));
   if (!sec) return;
   primeBeep();
   restT = { end: Date.now()+sec*1000, total: sec, label: hop ? 'Superset: go to ' + ss.next : it.ex.replace(/\s*\((PRIMARY|secondary)\)/,''), fired:false, src: key + '#' + idx };
@@ -5373,7 +5400,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v49</div>
+      <div class="notes" style="opacity:.6;">App version v50</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
