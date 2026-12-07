@@ -541,7 +541,8 @@ table.hist th{ text-transform:none; letter-spacing:0; font-size:12px; }
 .prow{ display:flex; justify-content:space-between; align-items:baseline; font-size:17px; }
 .prow b{ font-family:'Big Shoulders',system-ui,sans-serif; font-size:26px; font-weight:700; }
 .plhead{ display:flex; justify-content:space-between; align-items:center; }
-.bxrow{ display:grid; grid-template-columns:1fr 54px 92px 34px; gap:6px; align-items:center; }
+.bxrow > input[data-bex]{ grid-column:1 / -1; } .bxrow select{ min-width:0; min-height:44px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--fg); font:inherit; font-size:14px; padding:0 8px; }
+.bxrow{ display:grid; grid-template-columns:54px 1fr 1fr 34px; grid-template-areas:none; gap:6px; align-items:center; }
 .bxrow input, .bfield input[type=text]{ background:var(--surface2); border:none; color:var(--fg); border-radius:10px; padding:10px 8px; min-height:44px; width:100%; font-size:16px; }
 .bxrow input[type=text], .bfield input[type=text]{ text-align:left; padding-inline:12px; }
 .bxrow input[type=number]{ text-align:center; }
@@ -5166,10 +5167,11 @@ function customToPlan(c){
     }) })) };
 }
 let bld = null;
+const BRESTS = [['','Rest: 2 min'],['30 sec','Rest: 30s'],['45 sec','Rest: 45s'],['60 sec','Rest: 60s'],['90 sec','Rest: 90s'],['2 min','Rest: 2 min'],['2-3 min','Rest: 2-3 min'],['3 min','Rest: 3 min'],['3-5 min','Rest: 3-5 min'],['5 min','Rest: 5 min']];
 function newBuilder(c){
   const days = {};
   DOW.forEach((d, i) => days[i] = { on:false, focus:'', items:[] });
-  if (c) c.days.forEach(d => { days[d.dow] = { on:true, focus:d.focus || '', items: d.items.map(it => ({ ex:it.ex, sets: it.sets ? String(it.sets) : '', reps: it.reps || it.raw || '' })) }; });
+  if (c) c.days.forEach(d => { days[d.dow] = { on:true, focus:d.focus || '', items: d.items.map(it => ({ ex:it.ex, sets: it.sets ? String(it.sets) : '', reps: it.reps || it.raw || '', rest: it.rest || '' })) }; });
   return { id: c ? c.id : null, name: c ? c.name : '', weeks: c ? c.weeks : 8, mode: c ? (c.mode||'replace') : 'replace', deload: c ? !!c.deload : true, days, msg:'' };
 }
 function builderHtml(){
@@ -5179,7 +5181,7 @@ function builderHtml(){
     return `<div class="card">
       <div class="exhead"><div class="exname">${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][i]}</div></div>
       <div class="bfield"><label>Name for the day (optional)</label><input type="text" maxlength="40" placeholder="e.g. Push, Legs, Long run" value="${esc(day.focus)}" data-bf="${i}"></div>
-      ${day.items.map((it, n) => `<div class="bxrow"><input type="text" list="exnames" autocomplete="off" maxlength="60" placeholder="Exercise" value="${esc(it.ex)}" data-bex="${i}:${n}"><input type="number" inputmode="numeric" placeholder="Sets" value="${esc(it.sets)}" data-bsets="${i}:${n}"><input type="text" placeholder="Reps or time" value="${esc(it.reps)}" data-breps="${i}:${n}"><button class="ghostbtn" data-brm="${i}:${n}" aria-label="Remove">&times;</button></div>`).join('')}
+      ${day.items.map((it, n) => `<div class="bxrow"><input type="text" list="exnames" autocomplete="off" maxlength="60" placeholder="Exercise" value="${esc(it.ex)}" data-bex="${i}:${n}"><input type="number" inputmode="numeric" placeholder="Sets" value="${esc(it.sets)}" data-bsets="${i}:${n}"><input type="text" placeholder="Reps or time" value="${esc(it.reps)}" data-breps="${i}:${n}"><select data-brest="${i}:${n}" aria-label="Rest">${BRESTS.map(([v, l]) => `<option value="${v}" ${(it.rest || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="ghostbtn" data-brm="${i}:${n}" aria-label="Remove">&times;</button></div>`).join('')}
       <div class="rbtns"><button class="ghostbtn" data-badd="${i}">+ Exercise</button>${tplOpts ? `<select class="bsel" data-bsel="${i}"><option value="">Add saved workout</option>${tplOpts}</select>` : ''}</div>
     </div>`; }).join('');
   return `
@@ -5211,12 +5213,13 @@ function openBuilder(id, keep){
     else if (d.bex) { const [i, n] = d.bex.split(':'); bld.days[i].items[n].ex = e.target.value; }
     else if (d.bsets) { const [i, n] = d.bsets.split(':'); bld.days[i].items[n].sets = e.target.value; }
     else if (d.breps) { const [i, n] = d.breps.split(':'); bld.days[i].items[n].reps = e.target.value; }
+    else if (d.brest) { const [i, n] = d.brest.split(':'); bld.days[i].items[n].rest = e.target.value; }
   };
   s.onchange = (e) => {
     const d = e.target.dataset;
     if (d.bsel != null && e.target.value){
       const x = templates[e.target.value]; if (!x) return;
-      x.items.forEach(it => bld.days[d.bsel].items.push({ ex:it.ex, sets: it.sets ? String(it.sets) : '', reps: it.reps || it.raw || '' }));
+      x.items.forEach(it => bld.days[d.bsel].items.push({ ex:it.ex, sets: it.sets ? String(it.sets) : '', reps: it.reps || it.raw || '', rest: it.rest || '' }));
       renderBuilder(true);
     }
   };
@@ -5240,7 +5243,7 @@ async function saveBuilder(){
   const b = bld;
   const days = [];
   DOW.forEach((n, i) => { const day = b.days[i]; if (!day.on) return;
-    const items = day.items.filter(it => it.ex.trim()).map(it => { const sets = parseInt(it.sets, 10); return sets > 0 ? { ex:it.ex.trim(), sets, reps: it.reps.trim() || '8-10' } : { ex:it.ex.trim(), sets:null, reps:null, raw: it.reps.trim() || '' }; });
+    const items = day.items.filter(it => it.ex.trim()).map(it => { const sets = parseInt(it.sets, 10); return sets > 0 ? { ex:it.ex.trim(), sets, reps: it.reps.trim() || '8-10', rest: it.rest || null } : { ex:it.ex.trim(), sets:null, reps:null, raw: it.reps.trim() || '' }; });
     if (items.length) days.push({ dow:i, focus: day.focus.trim(), items });
   });
   if (!days.length){ b.msg = 'Add at least one training day with an exercise.'; document.getElementById('bMsg').textContent = b.msg; return; }
@@ -5400,7 +5403,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v52</div>
+      <div class="notes" style="opacity:.6;">App version v53</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
