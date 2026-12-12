@@ -171,9 +171,11 @@ main{ flex:1; padding-block:14px 90px; display:flex; flex-direction:column; gap:
 .xpmake{ margin-top:14px; } .xpmake .lab{ font-size:11px; letter-spacing:.06em; color:var(--faint); margin-bottom:6px; }
 .xpin{ width:100%; background:var(--surface2); border:none; border-radius:12px; padding:10px 14px; min-height:44px; color:var(--fg); font-size:16px; }
 .wkmode{ margin-bottom:2px; } .wkex{ border-top:1px solid var(--line); padding-top:8px; margin-top:4px; display:flex; flex-direction:column; gap:2px; }
+.card.rebase{ border-color:var(--accent); gap:8px; }
 .nextsg{ border-top:1px dashed var(--line); padding-top:8px; display:flex; flex-direction:column; gap:6px; }
 .chipbtn{ font:inherit; font-size:11.5px; cursor:pointer; color:var(--accent) !important; }
 .cardlinks{ display:flex; gap:16px; flex-wrap:wrap; } .cardlinks:empty{ display:none; }
+.wnlist{ display:flex; flex-direction:column; gap:10px; margin-top:6px; } .wnitem{ display:flex; flex-direction:column; gap:2px; } .wnitem b{ font-size:15px; }
 .histlink{ align-self:flex-start; background:transparent; border:0; padding:4px 0; color:var(--accent); font:inherit; font-size:13px; font-weight:700; }
 .exhstats{ display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:8px 0; } .exhstats .sv{ font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .exhstats .stat{ min-width:0; padding:10px; }
 .exhrow .exhead{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
@@ -687,7 +689,7 @@ function targetWeight(item){
   const w0 = WORKOUTS[curIdx], a = (typeof adjFor === 'function' && w0) ? adjFor(item, w0.date) : null;
   if (a && a.kind === 'plan' && a.w) return roundTo5(a.w * recScale()); // accepted next-time suggestion
   if (item.lift && item.pct != null && maxes[item.lift] != null){
-    return roundTo5(maxes[item.lift] * item.pct * recScale());
+    return roundTo5(maxes[item.lift] * item.pct * recScale() * (w0 ? liftScale(item.lift, w0.date) : 1));
   }
   return item.tw;
 }
@@ -779,6 +781,8 @@ async function init(){
   watchReady();
   watchSkips();
   watchAdjust();
+  setTimeout(strengthCheck, 1500);
+  setTimeout(maybeWhatsNew, 2000);
   setTimeout(maybeWeeklyPopup, 2500);
   watchDeload();
   watchExNotes();
@@ -1061,6 +1065,7 @@ function renderDay(){
   if (offline) html += `<div class="offlineflag">Not connected — changes here won’t be saved.</div>`;
 
   html += readinessHtml();
+  html += rebaseHtml();
   html += deloadBannerHtml();
   html += patternHtml();
   html += skipBannerHtml();
@@ -1094,7 +1099,7 @@ function renderDay(){
       for (let i=0;i<item.sets;i++){
         const s = (log.sets && log.sets[i]) || {};
         const rp = (item.ramp && item.ramp[i]) || null;
-        const setTw = rp ? roundTo5((maxes[item.lift] ?? 0) * rp.pct * recScale()) : tw;
+        const setTw = rp ? roundTo5((maxes[item.lift] ?? 0) * rp.pct * recScale() * liftScale(item.lift, WORKOUTS[curIdx].date)) : tw;
         const setReps = rp ? rp.reps : item.reps;
         const fresh = !log.sets || !log.sets[i];
         const p0 = fresh && prior ? (prior[i] || null) : null; // only offer a prior value when nothing's logged today yet
@@ -1170,7 +1175,7 @@ function renderDay(){
         ${body}
         ${(() => { const pr = priorPerf[item.ex]; const sg = (!(item.lift && (item.tw != null || item.pct != null)) && pr) ? suggestNext(item, pr, priorPerf2[item.ex]) : null; return sg ? `<div class="notes">${esc(sg.note)}</div>` : ''; })()}
         ${item.notes ? `<div class="notes">${esc(item.notes)}</div>` : ''}
-        ${nextSuggestHtml(item)}
+        ${attemptPlanHtml(item)}${nextSuggestHtml(item)}
         ${exNoteHtml(item.ex)}
         <div class="cardlinks">${!isWarm(item.ex) && (item.sets != null || isCardioName(item.ex)) ? `<button class="histlink" data-exhist="${esc(item.ex)}">History &rsaquo;</button>` : ''}${(() => { const s = !editMode && !item.hidden && ssInfo(item.k); return s && s.canLink ? `<button class="histlink" data-link="${item.k}">${s.linked ? 'Unlink superset' : 'Superset with next'}</button>` : ''; })()}</div>
         ${editControls}
@@ -3167,7 +3172,7 @@ function nextSuggest(item){
   if (plan){
     if (!nx) return null;
     const thisTw = targetWeight(item), tgtReps = parseInt(item.reps), band = rpeBand(item.rpe);
-    const nextTw = (nx.it.pct != null && maxes[item.lift] != null) ? roundTo5(maxes[item.lift] * nx.it.pct) : nx.it.tw;
+    const nextTw = (nx.it.pct != null && maxes[item.lift] != null) ? roundTo5(maxes[item.lift] * nx.it.pct * liftScale(item.lift, nx.w.date)) : nx.it.tw;
     if (nextTw == null || thisTw == null) return null;
     const lab = `${nx.it.raw || ''} @ `;
     const missed = done.map((s, i) => ({ n:i + 1, r:Number(s.r), fail:s.t === 'fail' })).filter(x => x.fail || (!isNaN(tgtReps) && x.r < tgtReps));
@@ -3229,6 +3234,91 @@ document.addEventListener('click', async e => {
   const k = d.sgok || d.sgno || d.sgundo, item = findItem(k); if (!item) return;
   if (d.sgundo){ delete adjMap[slug(item.ex)]; renderDay(); try{ await db.doc('adjust/' + slug(item.ex)).delete(); }catch(err){ console.warn(err); } return; }
   saveAdjust(item, d.sgok ? 'accepted' : 'declined');
+});
+
+/* ===== strength tracking: where each main lift really is, and whether the plan should follow ===== */
+// RTS-style %1RM by reps-to-failure (reps + reps left in the tank)
+const RTS_PCT = [0, 100, 95.5, 92.2, 89.2, 86.3, 83.7, 81.1, 78.6, 76.2, 73.9, 70.7, 68.0, 65.3];
+function rtsPct(rtf){ rtf = Math.max(1, Math.min(13, rtf)); const lo = Math.floor(rtf), hi = Math.min(13, lo + 1), t = rtf - lo; return RTS_PCT[lo] + (RTS_PCT[hi] - RTS_PCT[lo]) * t; }
+function setE1(w, r, rpe){ w = Number(w); r = Number(r); rpe = Number(rpe); if (!(w > 0 && r > 0 && rpe >= 6 && rpe <= 10)) return null; const rtf = r + (10 - rpe); if (rtf > 12) return null; return w / (rtsPct(rtf) / 100); }
+// changes already written into the plan itself (rebases done by hand)
+const BASE_SCALE = { squat:[{ from:'2026-12-13', f:0.963 }], bench:[{ from:'2026-12-13', f:0.957 }], deadlift:[{ from:'2026-12-06', f:0.91 }] };
+function scaleSteps(lift){ const a = adjMap['scale-' + lift]; return (a && a.steps) ? a.steps : []; }
+function liftScale(lift, date){ // accepted rebases from the app, applied from their date on
+  if (!lift || !date) return 1; let f = 1; scaleSteps(lift).forEach(s => { if (s.from <= date) f *= s.f; }); return f;
+}
+function planMax(lift, date){ // the max the plan is effectively built on for that date
+  let f = 1; (BASE_SCALE[lift] || []).forEach(s => { if (s.from <= date) f *= s.f; });
+  return (maxes[lift] || 0) * f * liftScale(lift, date);
+}
+function lastScaleFrom(lift){ const all = (BASE_SCALE[lift] || []).concat(scaleSteps(lift)).map(s => s.from).sort(); return all.length ? all[all.length - 1] : ''; }
+let strength = {}; // lift -> { est, sessions:[{date,e1,ratio}], suggest:{factor,est}|null }
+async function strengthCheck(){
+  if (offline || !db) return;
+  const today = todayStr(), from = addDaysStr(today, -42), out = {};
+  for (const lift of ['squat','bench','deadlift']){
+    const cand = [];
+    WORKOUTS.forEach(w => { if (w.date >= from && w.date <= today) w.items.forEach(it => {
+      if (it.lift === lift && (it.pct != null || it.tw != null) && it.sets && !isWarm(it.ex) && !/attempt|paused|technique|light|tempo|pin|spoto|deficit|block/i.test(it.ex)) cand.push({ w, it });
+    }); });
+    const sessions = [];
+    for (const c of cand.reverse()){
+      if (sessions.length >= 3) break;
+      let d = null; try{ const g = await db.collection('logs').doc(c.w.date + '__' + c.it.k).get(); d = g.exists ? g.data() : null; }catch(e){}
+      if (!d || !d.sets) continue;
+      const es = d.sets.filter(s => s && s.done).map(s => setE1(s.w, s.r, s.rpe)).filter(x => x).sort((a, b) => b - a);
+      if (!es.length) continue;
+      const e1 = es.length > 1 ? (es[0] + es[1]) / 2 : es[0];
+      sessions.push({ date:c.w.date, e1, ratio: e1 / planMax(lift, c.w.date) });
+    }
+    if (!sessions.length) continue;
+    const recent = sessions.slice(0, 2), est = roundTo5(recent.reduce((a, s) => a + s.e1, 0) / recent.length);
+    let suggest = null;
+    const fresh = recent.filter(s => s.date >= lastScaleFrom(lift)); // only sessions since the last rebase count
+    if (fresh.length >= 2){
+      const lo = fresh.every(s => s.ratio < 0.965), hi = fresh.every(s => s.ratio > 1.035);
+      const dec = adjMap['scaledecl-' + lift];
+      if ((lo || hi) && !(dec && dec.lastDate >= fresh[0].date)){
+        const f = Math.max(0.85, Math.min(1.08, Math.round(fresh.reduce((a, s) => a + s.ratio, 0) / fresh.length * 1000) / 1000));
+        suggest = { factor:f, est, lastDate:fresh[0].date };
+      }
+    }
+    out[lift] = { est, sessions, suggest };
+  }
+  strength = out;
+  if (view === 'today') renderDay();
+}
+function rebaseHtml(){
+  const cards = Object.entries(strength).filter(([, s]) => s.suggest).map(([lift, s]) => {
+    const name = LIFT_LABEL[lift] || lift, pct = Math.round((1 - s.suggest.factor) * 100), down = pct > 0;
+    return `<div class="card rebase"><div class="jlabel">Strength check · ${esc(name)}</div>
+      <div class="notes" style="color:var(--fg);">Your last two heavy ${esc(name.toLowerCase())} sessions put you around <b>${s.est} lb</b>. The plan is built ${down ? 'about ' + pct + '% higher' : 'about ' + (-pct) + '% lower'} than that.</div>
+      <div class="notes">Rescale the rest of your ${esc(name.toLowerCase())} work, test attempts included, to match? You can undo it.</div>
+      <div class="rbtns"><button class="savebtn" data-rbok="${lift}" style="flex:none;min-height:0;padding:8px 14px;">Rescale ${down ? '−' : '+'}${Math.abs(pct)}%</button><button class="ghostbtn" data-rbno="${lift}">Keep plan</button></div></div>`;
+  });
+  const undo = ['squat','bench','deadlift'].filter(l => scaleSteps(l).some(s => s.from === todayStr())).map(l => `<div class="notes">${esc(LIFT_LABEL[l] || l)} rescaled today. <button class="ghostbtn" data-rbundo="${l}" style="min-height:0;padding:4px 10px;">Undo</button></div>`);
+  return cards.join('') + (undo.length ? `<div class="card" style="padding:10px 12px;">${undo.join('')}</div>` : '');
+}
+function attemptPlanHtml(item){
+  const s = strength[item.lift]; if (!s || !/attempt/i.test(item.ex)) return '';
+  const o = roundTo5(s.est * 0.93), m = roundTo5(s.est), t = roundTo5(s.est * 1.04);
+  return `<div class="notes tabular">Strength now ~${s.est} lb, from your recent heavy sessions. Realistic: ${o} / ${m} / ${t}.</div>`;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-rbok],[data-rbno],[data-rbundo]'); if (!b || offline || !db) return;
+  const lift = b.dataset.rbok || b.dataset.rbno || b.dataset.rbundo, s = strength[lift];
+  if (b.dataset.rbundo){
+    const doc = Object.assign({ kind:'scale', lift }, adjMap['scale-' + lift] || {}); doc.steps = (doc.steps || []).filter(x => x.from !== todayStr());
+    adjMap['scale-' + lift] = doc; renderDay(); try{ await db.doc('adjust/scale-' + lift).set(doc); }catch(err){ console.warn(err); } strengthCheck(); return;
+  }
+  if (!s || !s.suggest) return;
+  if (b.dataset.rbok){
+    const doc = Object.assign({ kind:'scale', lift }, adjMap['scale-' + lift] || {}); doc.steps = (doc.steps || []).concat([{ from:todayStr(), f:s.suggest.factor, est:s.suggest.est, at:new Date().toISOString() }]);
+    adjMap['scale-' + lift] = doc; s.suggest = null; renderDay(); try{ await db.doc('adjust/scale-' + lift).set(doc); }catch(err){ console.warn(err); }
+  } else {
+    const doc = { kind:'scaledecl', lift, lastDate:s.suggest.lastDate, at:new Date().toISOString() };
+    adjMap['scaledecl-' + lift] = doc; s.suggest = null; renderDay(); try{ await db.doc('adjust/scaledecl-' + lift).set(doc); }catch(err){ console.warn(err); }
+  }
 });
 
 function nextDeloadStart(from){
@@ -3560,6 +3650,30 @@ function wkSetsTxt(sets){
 }
 const pctTxt = (c) => c == null ? 'first time logged' : c >= 0.02 ? '▲ ' + Math.round(c * 100) + '%' : c <= -0.05 ? '▼ ' + Math.round(-c * 100) + '%' : 'even';
 /* ---- weekly summary pop-up: the first time the app opens after Sunday's summary time ---- */
+const WHATS_NEW = [ // newest first; only bigger features get an entry
+  { v:59, title:'Smarter strength tracking', items:[
+    ['Strength check', 'After your heavy sessions, Cairn works out where each main lift really is from your weights, reps and RPE.'],
+    ['Rescale when you drift', 'If two heavy sessions in a row land well above or below what the plan is built on, a card offers to rescale the rest of that lift. Accept or keep the plan, and you can undo it.'],
+    ['Test-day planner', 'Test attempt cards show your strength right now and a realistic opener, second and third attempt.'],
+    ['What\'s new', 'Bigger updates now show up here once, so you know what changed.'] ] },
+];
+/* ===== what's new: a one-time card after bigger updates ===== */
+function whatsNewSeen(){ try{ return Number(localStorage.getItem('cairn_whatsnew') || 0); }catch(e){ return 1e9; } }
+function markWhatsNew(v){ try{ localStorage.setItem('cairn_whatsnew', String(v)); }catch(e){} }
+let wnTries = 0;
+function maybeWhatsNew(){
+  const latest = WHATS_NEW.length ? WHATS_NEW[0].v : 0, seen = whatsNewSeen();
+  if (!latest || seen >= latest) return;
+  if (document.getElementById('welcome')){ markWhatsNew(latest); return; } // brand-new install: nothing is "new" yet
+  const sh = document.getElementById('sheet');
+  if (sh && !sh.hidden){ if (++wnTries < 40) setTimeout(maybeWhatsNew, 3000); return; }
+  const fresh = WHATS_NEW.filter(x => x.v > seen).slice(0, 3);
+  markWhatsNew(latest);
+  openSheet(`<div class="plhead"><div><div class="brand">WHAT'S NEW</div><h2 style="font-size:24px;">${esc(fresh[0].title)}</h2></div><button class="ghostbtn" id="wnX" style="flex:none;">Got it</button></div>
+    ${fresh.map((x, n) => `${n ? `<div class="jlabel" style="margin-top:6px;">${esc(x.title)}</div>` : ''}<div class="wnlist">${x.items.map(t => `<div class="wnitem"><b>${esc(t[0])}</b><span class="notes">${esc(t[1])}</span></div>`).join('')}</div>`).join('')}`);
+  document.getElementById('wnX').onclick = closeSheet;
+}
+
 function summaryWeek(){
   const p = typeof pushPrefs === 'function' ? pushPrefs() : { weeklyTime:'19:00' };
   const [hh, mm] = String(p.weeklyTime || '19:00').split(':').map(Number);
@@ -5403,7 +5517,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v58</div>
+      <div class="notes" style="opacity:.6;">App version v59</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
