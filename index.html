@@ -2789,7 +2789,7 @@ function computeRecap(){
 function doneSetsOf(log){ return ((log && log.sets) || []).filter(s => s && s.done && Number(s.r) > 0); }
 function setLoad(sets){ // weight x reps when there is weight, otherwise just reps
   let vol = 0, reps = 0, top = 0;
-  sets.forEach(s => { const w = Number(s.w) || 0, r = Number(s.r) || 0; reps += r; if (w > 0){ vol += w * r; top = Math.max(top, e1rm(w, Math.min(r, 12))); } });
+  sets.forEach(s => { const w = Number(s.w) || 0, r = Number(s.r) || 0; reps += r; if (w > 0){ vol += w * r; top = Math.max(top, (Number(s.rpe) > 0 && typeof setE1 === 'function' ? setE1(w, r, s.rpe) : null) || e1rm(w, Math.min(r, 12))); } });
   return { vol, reps, top, weighted: vol > 0 };
 }
 function trendTip(done, pr, it){
@@ -2826,7 +2826,7 @@ function performanceReview(r){
       const a = now.weighted && prev.weighted ? now.vol : now.reps, b = now.weighted && prev.weighted ? prev.vol : prev.reps;
       const t = now.weighted && prev.weighted && prev.top ? now.top / prev.top - 1 : null;
       const v = b ? a / b - 1 : null;
-      cmp = (v == null && t == null) ? null : (t != null && Math.abs(t) > Math.abs(v || 0) && Math.abs(t) >= 0.02 ? t : (v ?? t));
+      cmp = t != null ? t : v; // strength (estimated max) first; volume only when there is no weight
       if (now.weighted && prev.weighted){ volNow += now.vol; volPrev += prev.vol; }
     } else firsts++;
     if (cmp != null){ if (cmp >= 0.02) up++; else if (cmp <= -0.05) down++; else same++; }
@@ -2864,7 +2864,7 @@ function performanceReview(r){
   else if (up >= Math.ceil(cmpN / 2) && down === 0) head = `Strong session. ${up} of ${cmpN} exercises beat last time${same ? ' and ' + same + ' matched it' : ''}.`;
   else if (down > up) head = `Lighter day than last time: ${down} of ${cmpN} exercises came in below it. One off day is fine. Check sleep, food and stress if it keeps up.`;
   else head = `Steady session. ${up} up, ${same} matched, ${down} down compared with last time.`;
-  if (volPrev > 0 && cmpN){ const d = Math.round((volNow / volPrev - 1) * 100); if (Math.abs(d) >= 2) head += ` Weighted volume ${d > 0 ? 'up' : 'down'} ${Math.abs(d)}%.`; }
+  if (volPrev > 0 && cmpN){ const d = Math.round((volNow / volPrev - 1) * 100); if (Math.abs(d) >= 2 && (d > 0) === (up >= down)) head += ` Weighted volume ${d > 0 ? 'up' : 'down'} ${Math.abs(d)}%.`; }
   const chipCls = { up:'rec', reps:'rec' };
   return `<div><div class="jlabel">How it went</div>
     <div class="card" style="padding:10px 12px;gap:6px;margin-top:6px;"><div class="notes" style="color:var(--fg);">${esc(head)}</div>${mTxt ? `<div class="notes">${esc(mTxt)}</div>` : ''}</div>
@@ -3639,7 +3639,7 @@ function wkCmp(now, prev){ // fractional change, same rule as the workout recap
   const v = both ? (b.vol ? a.vol / b.vol - 1 : null) : (b.reps ? a.reps / b.reps - 1 : null);
   const t = both && b.top ? a.top / b.top - 1 : null;
   if (v == null && t == null) return null;
-  return (t != null && Math.abs(t) > Math.abs(v || 0) && Math.abs(t) >= 0.02) ? t : (v ?? t);
+  return t != null ? t : v;
 }
 function wkSetsTxt(sets){
   const ws = sets.map(s => Number(s.w) || 0), rs = sets.map(s => Number(s.r) || 0);
@@ -4529,13 +4529,17 @@ function progressionSuggestions(){
       } else if (band.over(worst) || (drift >= 1.5 && last.rpe > band.hi)){
         const hard = rows.filter(x => x.rpe != null && band.over(x.rpe)).map(x => x.n);
         s = { kind:'down', text:`${name}: ${drift >= 1.5 ? `RPE climbed from ${first.rpe} to ${last.rpe} across the sets, against a target of ${band.label}. ` : `set ${hard.join(', ')} ran hot against a target of ${band.label}. `}Hold your max, and think about taking a set or 5% off next session.` };
+      } else if (band.under(worst) && heavy.length){
+        // went heavier than written and it still moved easy: a strong day, the strength check folds it in
+        const topW = Math.max(...rows.map(x => x.w));
+        s = { kind:'ok', text:`${name}: you went above plan (${topW} vs ${tw}) and every set still came in under the RPE ${band.label} target (hardest was ${worst}). Strong day. The strength check on Today will fold this into your numbers.` };
       } else if (band.under(worst) && cur && !inDeload && !heavy.length){
         // every set came in easier than planned, so the weakest set still clears the bar
         const inc = dw <= -1.5 ? (lift==='bench' ? 5 : 10) : 5;
         const nm = Math.min(cur + inc, Math.floor(cur * 1.03 / 5) * 5);
         if (nm > cur) s = { kind:'up', lift, newMax:nm, text:`${name}: every set came in easier than the RPE ${band.label} target (hardest was ${worst}). You could nudge your ${name.toLowerCase()} max from ${cur} to ${nm}.` };
       }
-      if (!s) s = { kind:'ok', text:`${name}: RPE ${avg.toFixed(1)} on average against a target of ${band.label}${worst - (avg) >= 0.75 ? `, with the hardest set at ${worst}` : ''}. ${avg < band.lo ? 'Some sets were easier but not all, so ' : ''}Take the planned weight next session. The max stays where it is.` };
+      if (!s) s = { kind:'ok', text:`${name}: RPE ${avg.toFixed(1)} on average against a target of ${band.label}${worst - (avg) >= 0.75 ? `, with the hardest set at ${worst}` : ''}. ${avg < band.lo && !rows.every(x => x.rpe != null && band.under(x.rpe)) ? 'Some sets were easier but not all, so ' : ''}Take the planned weight next session. The max stays where it is.` };
     }
     s.detail = detail;
     s.lift = lift; s.date = w.date; out.push(s);
@@ -5517,7 +5521,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v60</div>
+      <div class="notes" style="opacity:.6;">App version v61</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
