@@ -3184,14 +3184,21 @@ function nextSuggest(item){
     }
     if (band && !rpes.length) return { need:'rpe', when };
     if (!band || !rpes.length) return { kind:'none', when, text:`Every rep hit. Next: ${lab}${nextTw} as written.` };
-    const worst = Math.max(...rpes);
-    if (band.over(worst)){
-      const w = nextTw > thisTw ? thisTw : nextTw - 5;
-      return { kind:'plan', when, forDate, w, text:`Hardest set was RPE ${worst}, above the ${band.label} target. ${nextTw > thisTw ? 'Hold' : 'Drop to'} ${w} instead of the planned ${nextTw}.` };
+    const worst = Math.max(...rpes), topW = Math.max(...done.map(s => Number(s.w) || 0));
+    // weight AND effort: what you actually moved at what RPE, against what the plan expected for this session
+    const es = done.map(s => setE1(s.w, s.r, s.rpe)).filter(x => x).sort((a, b) => b - a);
+    const actE1 = es.length > 1 ? (es[0] + es[1]) / 2 : es[0];
+    const mid = (band.lo + band.hi) / 2, planE1 = thisTw / (rtsPct((isNaN(tgtReps) ? 1 : tgtReps) + 10 - mid) / 100);
+    const ratio = actE1 && planE1 ? actE1 / planE1 : 1, cap = item.lift === 'bench' ? 10 : 15;
+    const ahead = Math.round((ratio - 1) * 100), heavier = topW > thisTw + 2.5;
+    const how = `${heavier ? `You moved ${topW} (plan was ${thisTw})` : `You moved ${topW}`} with the hardest set at RPE ${worst}`;
+    if (ratio >= 1.02 && !nextDeload){
+      const w = roundTo5(Math.min(nextTw * ratio, nextTw + cap));
+      if (w > nextTw) return { kind:'plan', when, forDate, w, text:`${how}, about ${ahead}% ahead of what the plan expected. Try ${w} instead of the planned ${nextTw}.` };
     }
-    if (band.under(worst) && !nextDeload){
-      const w = nextTw + (item.lift === 'bench' ? 5 : 10);
-      return { kind:'plan', when, forDate, w, text:`Every set moved easy (hardest RPE ${worst}, under the ${band.label} target). Try ${w} instead of the planned ${nextTw}.` };
+    if (ratio <= 0.97){
+      const w = roundTo5(Math.max(nextTw * ratio, nextTw - cap));
+      if (w < nextTw) return { kind:'plan', when, forDate, w, text:`${how}, about ${-ahead}% behind what the plan expected. ${w < thisTw ? 'Drop to' : 'Hold'} ${w} instead of the planned ${nextTw}.` };
     }
     return { kind:'none', when, text:`Right on plan. Next: ${lab}${nextTw} as written.` };
   }
@@ -5521,7 +5528,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v61</div>
+      <div class="notes" style="opacity:.6;">App version v62</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
