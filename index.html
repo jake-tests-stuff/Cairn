@@ -1514,6 +1514,9 @@ async function commitCardio(row, itemKey){
 
 
 
+/* a set marked F at one rep (or none) is a missed lift: you tried it, but it never counts as weight lifted, a record or a marker.
+   F on a longer set still counts the reps that were logged. */
+function didMake(s){ return !!(s && s.done && !(s.t === 'fail' && Number(s.r) <= 1)); }
 /* ===== trail markers: badges earned from your own logged data ===== */
 let trailCache = null, lastCmp = -1;
 /* rough weights in pounds, used only for the "how much is that" line */
@@ -1541,6 +1544,7 @@ function trailStats(docs){
         if (!st || !st.done) return;
         const wt = Number(st.w), r = Number(st.r);
         s.sets++; s.days.add(x.date); (s.weekDays[wk] = s.weekDays[wk] || new Set()).add(x.date);
+        if (!didMake(st)) return;
         if (r >= 1){ s.reps += r; if (/pull-?up|chin-?up/i.test(name)) s.pullups += r; if (/burpee/i.test(name)) s.burpees += r; }
         if (wt > 0 && r >= 1){
           const v = wt * r; s.ton += v; s.dayTon[x.date] = (s.dayTon[x.date] || 0) + v; s.weekTon[wk] = (s.weekTon[wk] || 0) + v;
@@ -1814,7 +1818,7 @@ async function renderBalance(){
       const name = recName(x.exercise);
       const done = x.sets.filter(s => s && s.done);
       if (!done.length) return;
-      Object.keys(BIG3).forEach(k => { if (BIG3[k].test(name)) done.forEach(s => { const wt = Number(s.w), r = Number(s.r); if (wt > 0 && r >= 1 && r <= 12) logged[k] = Math.max(logged[k], e1rm(wt, r)); }); });
+      Object.keys(BIG3).forEach(k => { if (BIG3[k].test(name)) done.filter(didMake).forEach(s => { const wt = Number(s.w), r = Number(s.r); if (wt > 0 && r >= 1 && r <= 12) logged[k] = Math.max(logged[k], e1rm(wt, r)); }); });
       if (x.date >= start28){
         const e = libLookup(name); let prim = [], sec = [];
         if (e){ prim = e.p; sec = e.s; } else { const m = inferMuscles(name) || []; prim = m.slice(0,1); sec = m.slice(1); }
@@ -1869,7 +1873,7 @@ async function renderRecords(){
         const name = recName(x.exercise);
         x.sets.forEach(s => {
           const wt = Number(s && s.w), r = Number(s && s.r);
-          if (!(s && s.done) || !(wt > 0) || !(r >= 1 && r <= 12)) return;
+          if (!didMake(s) || !(wt > 0) || !(r >= 1 && r <= 12)) return;
           const b = by[name] = by[name] || { name, e:null, heavy:null, reps:{}, n:0, last:'' };
           b.n++; if (x.date > b.last) b.last = x.date;
           const e = e1rm(wt, r);
@@ -1907,13 +1911,13 @@ async function loadExHistory(name){
     try{ (await logsByExercise(nm, null, 400)).forEach(d => docs.push(d)); }catch(e){ console.warn('history load failed', e); }
   }
   const cardio = isCardioName(name);
-  return docs.filter(d => d && d.date && (cardio ? (Number(d.time) > 0 || Number(d.dist) > 0 || Number(d.hr) > 0) : (d.sets || []).some(s => s && s.done && Number(s.r) > 0)))
+  return docs.filter(d => d && d.date && (cardio ? (Number(d.time) > 0 || Number(d.dist) > 0 || Number(d.hr) > 0) : (d.sets || []).some(s => didMake(s) && Number(s.r) > 0)))
     .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 function exhSessions(rows, cardio){
   return rows.map(d => {
     if (cardio){ const t = Number(d.time) || 0, mi = Number(d.dist) || 0; return { date:d.date, time:t, dist:mi, hr:Number(d.hr) || 0, incline:Number(d.incline) || 0, pace: t && mi ? t / mi : 0 }; }
-    const sets = d.sets.filter(s => s && s.done && Number(s.r) > 0);
+    const sets = d.sets.filter(s => didMake(s) && Number(s.r) > 0);
     let top = 0, topR = 0, e1 = 0, vol = 0, reps = 0; const rp = [];
     sets.forEach(s => { const w = Number(s.w) || 0, r = Number(s.r); reps += r; vol += w * r; if (w > top || (w === top && r > topR)){ top = w; topR = r; } if (w > 0) e1 = Math.max(e1, e1rm(w, Math.min(r, 12))); if (Number(s.rpe) > 0) rp.push(Number(s.rpe)); });
     return { date:d.date, sets, n:sets.length, top, topR, e1:Math.round(e1), vol:Math.round(vol), reps, rpe: rp.length ? rp.reduce((a, b) => a + b, 0) / rp.length : null };
@@ -2772,7 +2776,7 @@ function computeRecap(){
       const done = log.sets.filter(s => s && s.done);
       if (!done.length) return;
       sets += done.length;
-      done.forEach(s => {
+      done.filter(didMake).forEach(s => {
         const r = Number(s.r);
         if (s.w!=null && !isNaN(r) && s.r!=null){
           vol += s.w*r;
@@ -2789,7 +2793,7 @@ function computeRecap(){
   return { muscles, sets, vol: Math.round(vol), top, extras };
 }
 /* ---- performance review in the recap: every exercise, not just the plan's lifts ---- */
-function doneSetsOf(log){ return ((log && log.sets) || []).filter(s => s && s.done && Number(s.r) > 0); }
+function doneSetsOf(log){ return ((log && log.sets) || []).filter(s => didMake(s) && Number(s.r) > 0); }
 function setLoad(sets){ // weight x reps when there is weight, otherwise just reps
   let vol = 0, reps = 0, top = 0;
   sets.forEach(s => { const w = Number(s.w) || 0, r = Number(s.r) || 0; reps += r; if (w > 0){ vol += w * r; top = Math.max(top, (Number(s.rpe) > 0 && typeof setE1 === 'function' ? setE1(w, r, s.rpe) : null) || e1rm(w, Math.min(r, 12))); } });
@@ -2822,7 +2826,7 @@ function performanceReview(r){
     if (it.hidden || it.sets == null || isWarm(it.ex)) return;
     const done = doneSetsOf(logDoc[it.k]); if (!done.length) return;
     const now = setLoad(done);
-    const pr = priorPerf[it.ex] ? priorPerf[it.ex].filter(s => s && (Number(s.w) > 0 || Number(s.r) > 0) && s.done !== false) : [];
+    const pr = priorPerf[it.ex] ? priorPerf[it.ex].filter(s => s && (Number(s.w) > 0 || Number(s.r) > 0) && s.done !== false && !(s.t === 'fail' && Number(s.r) <= 1)) : [];
     const prev = pr.length ? setLoad(pr) : null;
     let cmp = null; // fractional change versus last time, using the better of volume or estimated max
     if (prev){
@@ -2927,18 +2931,19 @@ async function findPRs(w){
     let best = null;
     log.sets.forEach(s => {
       const wt = Number(s && s.w), r = Number(s && s.r);
-      if (!(s && s.done) || !(wt > 0) || !(r >= 1 && r <= 12)) return;
+      if (!didMake(s) || !(wt > 0) || !(r >= 1 && r <= 12)) return;
       const e = e1rm(wt, r); if (!best || e > best.e) best = { e, w:wt, r };
     });
     if (!best){ if (log.pr) out.stale.push(it.k); continue; }
     let prior = 0;
     try{
       const snap = { docs: (await logsByExercise(it.ex, w.date, 100)).map(x => ({ data: () => x })) };
-      snap.docs.forEach(d => { ((d.data() || {}).sets || []).forEach(s => { const wt = Number(s && s.w), r = Number(s && s.r); if (s && s.done && wt > 0 && r >= 1 && r <= 12) prior = Math.max(prior, e1rm(wt, r)); }); });
+      snap.docs.forEach(d => { ((d.data() || {}).sets || []).forEach(s => { const wt = Number(s && s.w), r = Number(s && s.r); if (didMake(s) && wt > 0 && r >= 1 && r <= 12) prior = Math.max(prior, e1rm(wt, r)); }); });
     }catch(e){ continue; }
     if (!prior){ if (log.pr) out.stale.push(it.k); continue; }
     const now = Math.round(best.e), before = Math.round(prior);
     if (now <= before){ if (log.pr) out.stale.push(it.k); continue; }
+    if (log.pr && log.pr.e1 > now) log.pr = { e1:now, prev:before, w:best.w, r:best.r }; // saved from a set since marked as a miss
     if (log.pr && log.pr.e1 >= now) continue;   /* already celebrated */
     out.push({ k: it.k, ex: it.ex.replace(/\s*\((PRIMARY|secondary)\)/i, ''), w: best.w, r: best.r, e1: now, prev: before });
   }
@@ -3418,7 +3423,7 @@ async function strengthCheck(){
       let d = null; try{ const g = await db.collection('logs').doc(c.w.date + '__' + c.it.k).get(); d = g.exists ? g.data() : null; }catch(e){}
       if (!d || !d.sets) continue;
       if (c.w.date === today && d.sets.filter(s => s && s.done).length < c.it.sets) continue; // still lifting: don't judge half a session
-      const es = d.sets.filter(s => s && s.done).map(s => setE1(s.w, s.r, s.rpe)).filter(x => x).sort((a, b) => b - a);
+      const es = d.sets.filter(didMake).map(s => setE1(s.w, s.r, s.rpe)).filter(x => x).sort((a, b) => b - a);
       if (!es.length) continue;
       const e1 = es.length > 1 ? (es[0] + es[1]) / 2 : es[0];
       sessions.push({ date:c.w.date, e1, ratio: e1 / planMax(lift, c.w.date) });
@@ -3877,7 +3882,7 @@ async function weekReport(start, end){
   let docs = [];
   try{ const snap = await db.collection('logs').where('date','>=',addDaysStr(start, -56)).orderBy('date','asc').limit(3000).get(); docs = snap.docs.map(d => d.data()).filter(x => x && x.date && x.date <= end); }catch(e){ host.innerHTML = '<div class="notes">Could not build the summary.</div>'; return; }
   if (!document.getElementById('wkRep')) return;
-  const lift = d => (d.sets || []).filter(s => s && s.done && Number(s.r) > 0);
+  const lift = d => (d.sets || []).filter(s => didMake(s) && Number(s.r) > 0);
   const last = {}; // exercise -> latest sets before a given point, filled as we walk forward
   const days = {}, prevWeek = { lb:0 }, prevStart = addDaysStr(start, -7);
   const exWeek = {}; // exercise -> { first prior sets before week, latest sets in week, name }
@@ -3972,7 +3977,7 @@ async function renderWeek(){
       snap.docs.forEach(d => {
         const x = d.data(); if (!x || !x.date || x.date > end || !x.sets) return;
         let lb = 0, n = 0, top = 0;
-        x.sets.forEach(s => { if (s && s.done && s.r > 0){ n++; if (s.w > 0){ lb += s.w*s.r; top = Math.max(top, s.w); } } }); // bodyweight sets count too
+        x.sets.forEach(s => { if (didMake(s) && s.r > 0){ n++; if (s.w > 0){ lb += s.w*s.r; top = Math.max(top, s.w); } } }); // bodyweight sets count too
         if (!n) return;
         if (x.date < start){ prevTotal.lb += lb; return; }
         const pd = perDay[x.date] = perDay[x.date] || { lb:0, sets:0, ex:[] };
@@ -4472,7 +4477,7 @@ async function renderSticking(){
     const per = {}; stickBench = []; const benchBy = {};
     snap.docs.forEach(d => {
       const x = d.data(); if (!x || !x.exercise || !Array.isArray(x.sets)) return;
-      const done = x.sets.filter(s => s && s.done && Number(s.w)>0 && Number(s.r)>0);
+      const done = x.sets.filter(s => didMake(s) && Number(s.w)>0 && Number(s.r)>0);
       if (!done.length) return;
       const best = done.reduce((a,s) => (Number(s.w) > Number(a.w) || (Number(s.w)===Number(a.w) && Number(s.r)>Number(a.r))) ? s : a);
       if (STICK_RE.test(x.exercise)){
@@ -4548,7 +4553,7 @@ async function flareContext(){
     const x = d.data(); if (!x || !x.exercise || isWarm(x.exercise) || !Array.isArray(x.sets)) return;
     const done = x.sets.filter(s => s && s.done);
     if (!done.length) return;
-    const top = Math.max(0, ...done.map(s => Number(s.w)||0));
+    const top = Math.max(0, ...done.filter(didMake).map(s => Number(s.w)||0));
     ctx.lifts.push({ date:x.date, ex:x.exercise.replace(/\s*\(.*\)/,''), sets:done.length, top, fam: liftFamily(x.exercise) });
   });
   ctx.lifts.sort((a,b) => b.date.localeCompare(a.date) || b.top - a.top);
@@ -4747,7 +4752,7 @@ async function renderStrength(){
       const x = d.data(); if (!x || !Array.isArray(x.sets)) return;
       const lift = mainLiftOf(x.exercise); if (!lift) return;
       x.sets.forEach(s => {
-        if (!s || !s.done) return;
+        if (!didMake(s)) return;
         const wt = Number(s.w), r = Number(s.r);
         if (!(wt>0) || !(r>0) || r>10) return;
         const e = epley(wt, r);
@@ -5688,7 +5693,7 @@ function renderSettings(){
     <div class="card">
       <div class="exname">Account</div>
       <div class="notes" id="acctLine"></div>
-      <div class="notes" style="opacity:.6;">App version v66</div>
+      <div class="notes" style="opacity:.6;">App version v67</div>
       <button class="ghostbtn" id="acctOut" style="align-self:flex-start;">Sign out</button>
     </div>
     <div class="card">
