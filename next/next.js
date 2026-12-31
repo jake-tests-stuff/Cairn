@@ -2,7 +2,7 @@
    It runs on the regular app's own code. It reads and writes the same logs through the same save functions,
    so anything done here shows up there, and the other way round. */
 {
-const NX_VERSION = 'Preview 1';
+const NX_VERSION = 'Preview 2';
 const $=(q,r=document)=>r.querySelector(q),r5=roundTo5,nf=x=>Math.round(x).toLocaleString('en-US');
 const rnd=s=>{let x=Math.sin(s*127.1+311.7)*43758.5453;return x-Math.floor(x)};
 const COL={squat:'var(--nsquat)',bench:'var(--nbench)',hinge:'var(--nhinge)',press:'var(--npress)',pull:'var(--npull)',arms:'var(--narms)',core:'var(--ncore)',cardio:'var(--ncardio)',rest:'var(--nrest)'};
@@ -42,7 +42,8 @@ const scene=(c,nw)=>{const on=ON(c),pr=parts(nw),cn=pr.length?cairn(pr,288,352,1
 const pile=nw=>`<svg viewBox="0 0 120 108" aria-hidden="true">${cairn(parts(nw),60,104,58,{on:'var(--bg)',max:9}).svg}</svg>`;
 const setTxt=i=>{if(!i.sets)return'';const W=[],R=[];for(let k=0;k<i.sets;k++){W.push(num(val(i.k,k,'w')));R.push(i.ramp&&i.ramp[k]?i.ramp[k].reps:(i.reps??reps(i,k)??'-'))}const u=[...new Set(W)];if(!W.some(Boolean))return`${i.sets} × ${esc(R[0])}`;return u.length===1?`${W[0]}<br><small>${i.sets} × ${esc(R[0])}</small>`:i.sets<4?`${W.map(w=>w??'–').join(' ')}<br><small>${R.map(esc).join(', ')}</small>`:`${W[0]} to ${W[W.length-1]}<br><small>${W.length} sets</small>`};
 /* ---------- the new day screen ---------- */
-const oldRender=renderDay,oldClose=closeSheet;
+const oldRender=renderDay,oldClose=closeSheet,oldView=setView;
+setView=function(v){document.body.classList.toggle('nxday',v==='today'&&!editMode);oldView(v);window.scrollTo(0,1)}; // the other tabs keep the regular header, which also clears the phone's status bar
 renderDay=function(){
  const main=$('#main');if(!main)return oldRender();
  const mine=view==='today'&&!editMode;document.body.classList.toggle('nxday',mine);
