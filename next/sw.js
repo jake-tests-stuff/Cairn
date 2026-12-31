@@ -1,4 +1,4 @@
-const CACHE = 'cairnnext-v2';
+const CACHE = 'cairnnext-v3';
 const SHELL = ['./', 'index.html', 'next.css', 'next.js', '../cairn-db.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('cairnnext-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -19,7 +19,7 @@ self.addEventListener('fetch', e => {
 // Push notifications (rest timer, morning check-in, weekly review)
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch (_) {}
-  e.waitUntil(self.registration.showNotification(d.title || 'Cairn', { body: d.body || '', tag: d.tag || 'cairn', icon: 'icon-192.png', badge: 'icon-192.png', renotify: true }));
+  e.waitUntil(self.registration.showNotification(d.title || 'Cairn Ascent', { body: d.body || '', tag: d.tag || 'cairn', icon: 'icon-192.png', badge: 'icon-192.png', renotify: true }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

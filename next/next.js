@@ -2,7 +2,7 @@
    It runs on the regular app's own code. It reads and writes the same logs through the same save functions,
    so anything done here shows up there, and the other way round. */
 {
-const NX_VERSION = 'Preview 2';
+const NX_VERSION = 'Preview 3';
 const $=(q,r=document)=>r.querySelector(q),r5=roundTo5,nf=x=>Math.round(x).toLocaleString('en-US');
 const rnd=s=>{let x=Math.sin(s*127.1+311.7)*43758.5453;return x-Math.floor(x)};
 const COL={squat:'var(--nsquat)',bench:'var(--nbench)',hinge:'var(--nhinge)',press:'var(--npress)',pull:'var(--npull)',arms:'var(--narms)',core:'var(--ncore)',cardio:'var(--ncardio)',rest:'var(--nrest)'};
