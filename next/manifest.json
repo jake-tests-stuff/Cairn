@@ -1,0 +1,15 @@
+{
+  "name": "Cairn Preview",
+  "short_name": "Cairn New",
+  "id": "/Cairn/next/",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1b1d1b",
+  "theme_color": "#1b1d1b",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

@@ -77,3 +77,7 @@ Settings has Export backup and Import backup. Export saves every collection to a
 - Lifting weights are in pounds. Distances can switch between miles and kilometers.
 - Built as a personal tracker. Multi-user support would need per-user data paths, new security rules, open sign-in, and a privacy policy.
 - iOS web apps cannot vibrate. Sound plays on silent through an audio element, and the locked-screen alert comes from the push server.
+
+## Preview of the new look (`next/`)
+
+`next/index.html` is generated from `index.html`. After any change to `index.html`, run `python3 tools/build_next.py` and commit the result, or the preview falls behind. The preview's own screens are in `next/next.js` and `next/next.css`. It uses the same login, logs and save functions as the regular app.
